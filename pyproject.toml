@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sigact"
+version = "0.1.0"
+description = "Reference implementation of Signed Agent Actions (draft spec v0.1)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["cryptography>=42"]
+
+[tool.setuptools]
+packages = ["sigact"]
