@@ -23,6 +23,7 @@ ALLOW  pay 400.00 with approver signature
 DENY   pay 5,000.00 (over the hard limit, even with approval)
 DENY   edit the amount after signing
 DENY   use a delegation from an untrusted issuer
+DENY   read a file after the delegation is revoked
 ```
 
 ## How it works
@@ -30,7 +31,7 @@ DENY   use a delegation from an untrusted issuer
 1. A **principal** (a person or a system) signs a **delegation**: this agent may use these tools, up to these limits, until this time.
 2. The **agent** signs an **action** for each thing it wants to do and attaches the delegation.
 3. For large actions, an **approver** signs an **approval** for that one action.
-4. The **gateway** verifies everything, runs the tool, and writes the decision to a hash-chained **audit log**. Tool credentials stay in the gateway. The agent never sees them.
+4. The **gateway** verifies everything, runs the tool, and writes every decision, allow or deny, to a hash-chained **audit log** that the gateway signs. Tool credentials stay in the gateway. The agent never sees them.
 
 Full details are in [SPEC.md](SPEC.md).
 
@@ -53,9 +54,10 @@ To check an audit log yourself: `python -m sigact verify-log <file>`. The demo's
 
 Be skeptical. Here is what is missing:
 
-- No revocation. A delegation is valid until it expires, so keep lifetimes short.
+- **Limits are per action, not cumulative.** If an agent chains many tools or many payments that are each within limits, the gateway doesn't yet track the total. Budgets across a whole task or time window are the next thing to add.
+- Revocation is a local call on one gateway (`gateway.revoke(id)`) and resets on restart. No revocation lists, no distribution across gateways. Keep delegation lifetimes short.
 - No sub-delegation (agent to agent).
-- The audit log is tamper-evident, not tamper-proof. Anyone who can rewrite the whole file can rewrite the chain. Anchor the head hash somewhere the operator can't edit, or sign checkpoints.
+- Every audit entry is hash-chained and signed by the gateway, so rewriting history needs the gateway key. But deleting entries from the *end* of the log is not detectable unless you anchor the head hash somewhere the operator can't edit.
 - Replay protection is in memory and resets on restart. A real gateway needs persistent state.
 - Canonicalization is simplified (not full RFC 8785).
 - No formal threat model, no independent security review.

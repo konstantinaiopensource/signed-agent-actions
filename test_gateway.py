@@ -153,6 +153,47 @@ class TestAuditLog(Base):
         self.assertFalse(verify_entries(entries)[0])
 
 
+class TestSignedLogAndRevocation(Base):
+    def make_gw(self, path=None):
+        self.gkey = Ed25519Signer()
+        return Gateway([self.principal.key_id], {"read": lambda a: 1},
+                       log_path=path, log_signer=self.gkey, clock=lambda: self.now)
+
+    def test_signed_log_verifies(self):
+        gw = self.make_gw()
+        gw.handle(self.act("read", {}))
+        gw.handle(self.act("email", {}))
+        self.assertTrue(verify_entries(gw.log.entries, self.gkey.key_id)[0])
+
+    def test_rewritten_and_rechained_log_fails_signature(self):
+        # An attacker without the gateway key recomputes the whole chain.
+        import hashlib
+        from sigact.log import GENESIS, _entry_hash
+        gw = self.make_gw()
+        gw.handle(self.act("email", {}))
+        gw.handle(self.act("email", {}))
+        entries = [dict(e) for e in gw.log.entries]
+        prev = GENESIS
+        entries[0]["decision"] = "allow"
+        for e in entries:
+            e["prev"] = prev
+            e["hash"] = _entry_hash(e)
+            prev = e["hash"]
+        self.assertTrue(verify_entries(entries)[0])              # chain alone is fooled
+        self.assertFalse(verify_entries(entries, self.gkey.key_id)[0])  # signature is not
+
+    def test_unsigned_log_fails_when_key_required(self):
+        self.gw.handle(self.act("read", {}))
+        self.assertFalse(verify_entries(self.gw.log.entries, Ed25519Signer().key_id)[0])
+
+    def test_revoked_delegation_is_denied(self):
+        self.assertTrue(self.gw.handle(self.act("read", {})).allowed)
+        self.gw.revoke(self.deleg["payload"]["id"])
+        d = self.gw.handle(self.act("read", {}))
+        self.assertFalse(d.allowed)
+        self.assertIn("revoked", d.reason)
+
+
 class TestCanonical(unittest.TestCase):
     def test_key_order_does_not_matter(self):
         self.assertEqual(canonical({"a": 1, "b": 2}), canonical({"b": 2, "a": 1}))

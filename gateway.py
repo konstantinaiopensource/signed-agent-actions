@@ -32,17 +32,22 @@ class Denied(Exception):
 class Gateway:
     def __init__(self, trusted_principals, tools: dict[str, Callable[[dict], Any]],
                  approvers=(), required_approvals: int = 1, log_path: str | None = None,
-                 clock: Callable[[], float] = time.time, max_skew: int = 300):
+                 log_signer=None, clock: Callable[[], float] = time.time, max_skew: int = 300):
         self.trusted_principals = set(trusted_principals)
         self.tools = tools
         self.approvers = set(approvers)
         self.required_approvals = required_approvals
-        self.log = AuditLog(log_path)
+        self.log = AuditLog(log_path, signer=log_signer)
         self.clock = clock
         self.max_skew = max_skew
         self._executed: set[str] = set()
+        self._revoked: set[str] = set()
 
     # -- public ---------------------------------------------------------
+    def revoke(self, delegation_id: str) -> None:
+        """Stop honoring a delegation immediately. In-memory only in v0.1."""
+        self._revoked.add(delegation_id)
+
     def handle(self, signed_action: dict, approvals=()) -> Decision:
         try:
             payload = self._evaluate(signed_action, approvals)
@@ -106,6 +111,8 @@ class Gateway:
         delegation = verify_signed(signed, principal, "delegation")
         if principal not in self.trusted_principals:
             raise Denied("delegation issued by an untrusted principal")
+        if delegation["id"] in self._revoked:
+            raise Denied("delegation has been revoked")
         if delegation["agent"] != agent_id:
             raise Denied("delegation was issued to a different agent")
         if not (delegation["not_before"] <= now < delegation["expires"]):

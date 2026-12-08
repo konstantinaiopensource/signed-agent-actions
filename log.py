@@ -1,24 +1,33 @@
-"""Append-only, hash-chained audit log (JSON lines).
+"""Append-only, hash-chained audit log (JSON lines), optionally signed by the gateway.
 
-Tamper-evident, not tamper-proof: anyone who can rewrite the whole file can
-rewrite the whole chain. In production, anchor the head hash somewhere the
-gateway operator cannot edit (a separate system, a signed checkpoint, a ledger).
+Each entry contains the previous entry's hash, so editing or deleting a middle
+entry breaks the chain. If the gateway has a signing key, each entry is also
+signed, so nobody without that key can rewrite history and re-chain it.
+
+Limits: deleting entries from the *end* of the log is not detectable unless the
+head hash is anchored somewhere the gateway operator cannot edit.
 """
 import hashlib
 import json
 import os
 
-from .crypto import canonical
+from .crypto import b64u_encode, canonical, verify
 
 GENESIS = "0" * 64
 
 
 def _entry_hash(entry: dict) -> str:
-    body = {k: v for k, v in entry.items() if k != "hash"}
+    body = {k: v for k, v in entry.items() if k not in ("hash", "sig")}
     return hashlib.sha256(canonical(body)).hexdigest()
 
 
-def verify_entries(entries: list) -> tuple:
+def _sig_input(entry_hash: str) -> bytes:
+    return b"sigact-v0.1:log\n" + entry_hash.encode("ascii")
+
+
+def verify_entries(entries: list, gateway_key: str | None = None) -> tuple:
+    """Check the chain. If `gateway_key` is given, every entry must also carry
+    a valid signature from that key."""
     prev = GENESIS
     for i, entry in enumerate(entries):
         if entry.get("seq") != i:
@@ -27,8 +36,13 @@ def verify_entries(entries: list) -> tuple:
             return False, f"entry {i}: chain broken"
         if entry.get("hash") != _entry_hash(entry):
             return False, f"entry {i}: hash mismatch (entry was modified)"
+        if gateway_key is not None:
+            sig = entry.get("sig")
+            if not isinstance(sig, str) or not verify(gateway_key, _sig_input(entry["hash"]), sig):
+                return False, f"entry {i}: missing or invalid gateway signature"
         prev = entry["hash"]
-    return True, f"{len(entries)} entries, chain intact"
+    signed = " and signed" if gateway_key else ""
+    return True, f"{len(entries)} entries, chain intact{signed}"
 
 
 def read_entries(path: str) -> list:
@@ -36,17 +50,18 @@ def read_entries(path: str) -> list:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def verify_log(path: str) -> tuple:
-    return verify_entries(read_entries(path))
+def verify_log(path: str, gateway_key: str | None = None) -> tuple:
+    return verify_entries(read_entries(path), gateway_key)
 
 
 class AuditLog:
-    def __init__(self, path: str | None = None):
+    def __init__(self, path: str | None = None, signer=None):
         self.path = path
+        self.signer = signer
         self.entries: list = []
         if path and os.path.exists(path):
             self.entries = read_entries(path)
-            ok, msg = verify_entries(self.entries)
+            ok, msg = verify_entries(self.entries, signer.key_id if signer else None)
             if not ok:
                 raise ValueError(f"existing audit log failed verification: {msg}")
 
@@ -57,6 +72,8 @@ class AuditLog:
     def append(self, record: dict) -> dict:
         entry = {"seq": len(self.entries), "prev": self.head, **record}
         entry["hash"] = _entry_hash(entry)
+        if self.signer:
+            entry["sig"] = b64u_encode(self.signer.sign(_sig_input(entry["hash"])))
         self.entries.append(entry)
         if self.path:
             with open(self.path, "a", encoding="utf-8") as f:

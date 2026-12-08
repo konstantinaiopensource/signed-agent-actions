@@ -71,17 +71,17 @@ A gateway MUST deny the action unless all of these hold:
 3. `ts` is within the allowed clock skew.
 4. The action `id` has not already been executed.
 5. The delegation signature verifies against `principal`, and `principal` is trusted by this gateway.
-6. The delegation is for this `agent` and is valid now.
+6. The delegation is for this `agent`, is valid now, and has not been revoked.
 7. `tool` is listed in the delegation.
 8. Any amount is a non-negative integer and within `max_amount`.
 9. If the amount is above `step_up_above`, enough valid approvals from distinct trusted approvers exist for this exact action.
 
-A gateway MUST write every decision, allow or deny, to an append-only log.
+A gateway MUST write every decision, allow or deny, to an append-only log. A gateway MUST stop honoring a delegation once it has been revoked.
 
 ## Audit log
 
-Each entry contains the previous entry's hash, so editing or deleting any entry breaks the chain. This is tamper-evident, not tamper-proof: the head hash should be anchored somewhere the gateway operator cannot edit.
+Each entry contains the previous entry's hash, so editing or deleting a middle entry breaks the chain. Each entry's hash is also signed by the gateway's key (signing input: `"sigact-v0.1:log\n" + entry_hash`), so nobody without that key can rewrite history and re-chain it. Deleting entries from the end of the log is not detectable unless the head hash is anchored somewhere the gateway operator cannot edit.
 
 ## Not in v0.1
 
-Revocation lists, sub-delegation (agent to agent), signed log checkpoints, multi-party delegations, message-level encryption, and a formal threat model. See the README for the current list of known gaps.
+Cumulative limits across chained actions, revocation lists and distribution, sub-delegation (agent to agent), anchored log checkpoints, multi-party delegations, message-level encryption, and a formal threat model. See the README for the current list of known gaps.

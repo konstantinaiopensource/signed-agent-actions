@@ -18,6 +18,7 @@ treasury = Ed25519Signer()   # the human or system that owns the authority
 agent = Ed25519Signer()      # the AI agent
 approver = Ed25519Signer()   # a second person who can approve big payments
 stranger = Ed25519Signer()   # someone nobody trusts
+gateway_key = Ed25519Signer()  # the gateway signs every audit log entry
 
 SECRET_API_KEY = "sk_live_never_shown_to_the_agent"
 
@@ -36,6 +37,7 @@ gateway = Gateway(
     approvers=[approver.key_id],
     tools={"payments.send": send_payment, "files.read": read_file},
     log_path=LOG,
+    log_signer=gateway_key,
 )
 
 # The treasury lets the agent read files and pay up to 1000.00, but anything
@@ -85,7 +87,11 @@ rogue = make_delegation(stranger, agent.key_id, {"payments.send": {}})
 show("use a delegation from an untrusted issuer", gateway.handle(
     make_action(agent, rogue, "payments.send", {"amount": 1, "to": "acct_999"})))
 
-ok, message = verify_log(LOG)
+gateway.revoke(delegation["payload"]["id"])
+show("read a file after the delegation is revoked", gateway.handle(
+    make_action(agent, delegation, "files.read", {"path": "report.txt"})))
+
+ok, message = verify_log(LOG, gateway_key.key_id)
 print(f"Audit log: {message}")
 
 # Now tamper with history: quietly turn the first denial into an allow.
@@ -98,5 +104,5 @@ for line in lines:
 with open(LOG, "w", encoding="utf-8") as f:
     f.write("\n".join(json.dumps(line, sort_keys=True) for line in lines) + "\n")
 
-ok, message = verify_log(LOG)
+ok, message = verify_log(LOG, gateway_key.key_id)
 print(f"After editing one entry: {message}\n")
