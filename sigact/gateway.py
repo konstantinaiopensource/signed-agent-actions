@@ -3,7 +3,7 @@
 For every action it checks, in order: signature, integrity, freshness, replay,
 delegation (trusted issuer, right agent, time window), scope, limits, and
 step-up approval. Then it runs the tool and writes the decision, allow or deny,
-to the audit log. Tool credentials live here. The agent never sees them.
+to the audit log. The gateway holds the tool credentials. Run it where the agent can't reach them.
 """
 import threading
 import time
