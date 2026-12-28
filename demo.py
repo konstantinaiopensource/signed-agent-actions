@@ -5,26 +5,31 @@ Run:  python demo.py
 import copy
 import json
 import os
+import shutil
 
 from sigact import (Ed25519Signer, Gateway, make_action, make_approval,
                     make_delegation, verify_log)
 
 LOG = "demo_audit.jsonl"
-if os.path.exists(LOG):
-    os.remove(LOG)
+TAMPERED = "demo_audit.tampered.jsonl"
+for path in (LOG, TAMPERED):
+    if os.path.exists(path):
+        os.remove(path)
 
-# Three parties, three keys. The agent holds none of the tool credentials.
-treasury = Ed25519Signer()   # the human or system that owns the authority
-agent = Ed25519Signer()      # the AI agent
-approver = Ed25519Signer()   # a second person who can approve big payments
-stranger = Ed25519Signer()   # someone nobody trusts
+# Parties and keys. In this demo everything runs in one process. In a real
+# deployment the gateway runs on its own host and the agent has no access to it.
+treasury = Ed25519Signer()     # the human or system that owns the authority
+agent = Ed25519Signer()        # the AI agent
+approver = Ed25519Signer()     # a second person who can approve big payments
+approver2 = Ed25519Signer()    # a third person, for the two-approver case
+stranger = Ed25519Signer()     # someone nobody trusts
 gateway_key = Ed25519Signer()  # the gateway signs every audit log entry
 
-SECRET_API_KEY = "sk_live_never_shown_to_the_agent"
+DEMO_API_KEY = "demo_key_not_real"  # lives in the gateway, never in the agent's messages
 
 
 def send_payment(args):
-    # In real life this would call a payment API using SECRET_API_KEY.
+    # In real life this would call a payment API using DEMO_API_KEY.
     return f"sent {args['amount']} to {args['to']}"
 
 
@@ -32,10 +37,12 @@ def read_file(args):
     return f"contents of {args['path']}"
 
 
+TOOLS = {"payments.send": send_payment, "files.read": read_file}
+
 gateway = Gateway(
     trusted_principals=[treasury.key_id],
     approvers=[approver.key_id],
-    tools={"payments.send": send_payment, "files.read": read_file},
+    tools=TOOLS,
     log_path=LOG,
     log_signer=gateway_key,
 )
@@ -75,6 +82,19 @@ huge = make_action(agent, delegation, "payments.send", {"amount": 500_000, "to":
 show("pay 5,000.00 (over the hard limit, even with approval)",
      gateway.handle(huge, approvals=[make_approval(approver, huge)]))
 
+# A stricter gateway that needs two different people to approve.
+two_person = Gateway(
+    trusted_principals=[treasury.key_id],
+    approvers=[approver.key_id, approver2.key_id],
+    required_approvals=2,
+    tools=TOOLS,
+)
+big2 = make_action(agent, delegation, "payments.send", {"amount": 40_000, "to": "acct_123"})
+show("pay 400.00 with one of two required approvals", two_person.handle(
+    big2, approvals=[make_approval(approver, big2)]))
+show("pay 400.00 with both approvals", two_person.handle(
+    big2, approvals=[make_approval(approver, big2), make_approval(approver2, big2)]))
+
 show("send an email (not in the delegation)", gateway.handle(
     make_action(agent, delegation, "email.send", {"to": "x@example.com"})))
 
@@ -91,18 +111,23 @@ gateway.revoke(delegation["payload"]["id"])
 show("read a file after the delegation is revoked", gateway.handle(
     make_action(agent, delegation, "files.read", {"path": "report.txt"})))
 
+print(f"Gateway key id: {gateway_key.key_id}")
 ok, message = verify_log(LOG, gateway_key.key_id)
-print(f"Audit log: {message}")
+print(f"Audit log:      {message}")
 
-# Now tamper with history: quietly turn the first denial into an allow.
-with open(LOG, encoding="utf-8") as f:
+# Now tamper with history, on a copy: quietly turn the first denial into an allow.
+shutil.copy(LOG, TAMPERED)
+with open(TAMPERED, encoding="utf-8") as f:
     lines = [json.loads(line) for line in f]
 for line in lines:
     if line["decision"] == "deny":
         line["decision"] = "allow"
         break
-with open(LOG, "w", encoding="utf-8") as f:
+with open(TAMPERED, "w", encoding="utf-8") as f:
     f.write("\n".join(json.dumps(line, sort_keys=True) for line in lines) + "\n")
 
-ok, message = verify_log(LOG, gateway_key.key_id)
-print(f"After editing one entry: {message}\n")
+ok, message = verify_log(TAMPERED, gateway_key.key_id)
+print(f"After editing one entry (copy): {message}")
+print(f"\nCheck it yourself:")
+print(f"  python -m sigact verify-log {LOG} {gateway_key.key_id}")
+print(f"  python -m sigact verify-log {TAMPERED} {gateway_key.key_id}\n")
